@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Stripe Test</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<h2 id="status">Checking payment...</h2>
+
+<script>
+    /* =========================
+       🔹 Local Storage Service
+    ========================= */
+    class LocalStore {
+      static saveUser(user) {
+        localStorage.setItem("user", JSON.stringify(user));
+      }
+
+      static getUser() {
+        return JSON.parse(localStorage.getItem("user"));
+      }
+
+      static savePayment(data) {
+        localStorage.setItem("payment_" + data.sessionId, JSON.stringify(data));
+      }
+
+      static getPayment(sessionId) {
+        return JSON.parse(localStorage.getItem("payment_" + sessionId));
+      }
+    }
+
+    /* =========================
+       🔹 User Service
+    ========================= */
+    class UserService {
+      static getOrCreateUser() {
+        let user = LocalStore.getUser();
+
+        if (!user) {
+          user = {
+            id: "USER_" + Math.random().toString(36).substring(2, 10),
+            createdAt: Date.now(),
+            isPaid: false
+          };
+          LocalStore.saveUser(user);
+        }
+
+        return user;
+      }
+
+      static markPaid() {
+        let user = LocalStore.getUser();
+        user.isPaid = true;
+        LocalStore.saveUser(user);
+      }
+    }
+
+    /* =========================
+       🔹 Stripe Service (calls Netlify function)
+    ========================= */
+    class StripeService {
+      static async verifySession(sessionId) {
+        try {
+          const res = await fetch(
+            `/.netlify/functions/check-payment?session_id=${sessionId}`
+          );
+
+          return await res.json();
+        } catch (err) {
+          console.error(err);
+          return null;
+        }
+      }
+    }
+
+    /* =========================
+       🔹 App Logic
+    ========================= */
+    class App {
+      static async init() {
+        const user = UserService.getOrCreateUser();
+
+        console.log("User:", user);
+
+        const params = new URLSearchParams(window.location.search);
+        const sessionId = params.get("session_id");
+
+        if (!sessionId) {
+          document.getElementById("status").innerText =
+            "No session found. Start payment.";
+
+          // Show payment link
+          this.showPaymentButton(user.id);
+          return;
+        }
+
+        // Check if already stored
+        const cached = LocalStore.getPayment(sessionId);
+        if (cached) {
+          this.renderResult(cached.didPaymentComplete);
+          return;
+        }
+
+        // Verify via backend
+        const result = await StripeService.verifySession(sessionId);
+
+        if (!result) {
+          document.getElementById("status").innerText =
+            "Error verifying payment";
+          return;
+        }
+
+        // Save locally
+        LocalStore.savePayment({
+          sessionId,
+          ...result
+        });
+
+        if (result.didPaymentComplete) {
+          UserService.markPaid();
+        }
+
+        this.renderResult(result.didPaymentComplete);
+      }
+
+      static showPaymentButton(userId) {
+        const link = document.createElement("a");
+
+        link.href =
+          "https://buy.stripe.com/test_4gMfZ9aBb6DYgI2gJof3a00" +
+          "?client_reference_id=" + userId;
+
+        link.innerText = "Pay Now";
+        link.style.fontSize = "20px";
+
+        document.body.appendChild(link);
+      }
+
+      static renderResult(success) {
+        document.getElementById("status").innerText =
+          success ? "✅ Payment Success" : "❌ Payment Failed";
+      }
+    }
+
+    /* =========================
+       🚀 Start App
+    ========================= */
+    App.init();
+
+</script>
+
+</body>
+</html>
